@@ -99,20 +99,7 @@ class PayzenRedirectModuleFrontController extends ModuleFrontController
         $type = Tools::getValue('payzen_payment_type', null); // The selected payment submodule.
 
         if (! in_array($type, $this->accepted_payment_types)) {
-            $this->logger->logWarning('Error: payment type "' . $type . '" is not supported. Load standard payment by default.');
-
-            // Do not log sensitive data.
-            $sensitive_data = array('payzen_card_number', 'payzen_cvv', 'payzen_expiry_month', 'payzen_expiry_year');
-            $dataToLog = array();
-            foreach ($_REQUEST as $key => $value) {
-                if (in_array($key, $sensitive_data)) {
-                    $dataToLog[$key] = str_repeat('*', Tools::strlen($value));
-                } else {
-                    $dataToLog[$key] = $value;
-                }
-            }
-
-            $this->logger->logWarning('Request data: ' . print_r($dataToLog, true));
+            $this->logger->logWarning('Error: payment type is not supported. Load standard payment by default.');
 
             $type = 'standard'; // Force standard payment.
         }
