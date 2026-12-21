@@ -29,8 +29,8 @@ class PayzenSubmitModuleFrontController extends ModuleFrontController
 
     public function postProcess()
     {
-        $cart_id = Tools::getValue('vads_order_id');
-        $this->currentCart = new Cart((int) $cart_id);
+        $cart_id = (int) Tools::getValue('vads_order_id');
+        $this->currentCart = new Cart($cart_id);
 
         $this->logger->logInfo("User return to shop process starts for cart #$cart_id.");
 
@@ -72,7 +72,7 @@ class PayzenSubmitModuleFrontController extends ModuleFrontController
         // Check the authenticity of the request.
         if (! $response->isAuthentified()) {
             $ip = Tools::getRemoteAddr();
-            $this->logger->logError("{$ip} tries to access module/payzen/submit page without valid signature with parameters: " . print_r($_REQUEST, true));
+            $this->logger->logError("{$ip} tries to access module/payzen/submit page without valid signature.");
             $this->logger->logError('Signature algorithm selected in module settings must be the same as one selected in gateway Back Office.');
 
             Tools::redirect('index.php');
@@ -88,8 +88,17 @@ class PayzenSubmitModuleFrontController extends ModuleFrontController
             Tools::redirect('index.php');
         }
 
-        // Search order in db.
-        $order_id = PayzenTools::getOrderByCartId($cart_id);
+        try {
+            PayzenTools::acquireCartLock($cart_id);
+            $order_id = PayzenTools::getOrderByCartId($cart_id);
+        } catch (Exception $e) {
+            $this->logger->logError("Payment return processing stopped for cart #$cart_id: {$e->getMessage()}");
+
+            $this->context->cookie->payzenPayErrors = $this->module->l('Unable to process your order right now. Please check your order history before trying again.', 'submit');
+            $this->payzenRedirect('index.php?controller=order');
+
+            return;
+        }
 
         if (! $order_id) {
             // Order has not been processed yet.

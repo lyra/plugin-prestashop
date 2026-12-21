@@ -161,6 +161,7 @@ $_MODULE['<{payzen}prestashop>wallet_350affaf8c3c2b5eb52db35e06a01a50'] = 'El me
 $_MODULE['<{payzen}prestashop>wallet_f6c0e0ff9a37c539facd44258445becf'] = 'No se puede agregar el medio de pago a su cuenta.';
 $_MODULE['<{payzen}prestashop>wallet_7dba8c7370f2d6fd13d76910ba18a0de'] = 'El medio de pago almacenado fue eliminado exitosamente.';
 $_MODULE['<{payzen}prestashop>submit_687ae6ebf50a06125319516eee9f5fdb'] = 'Su pago no fue aceptado. Intente realizar de nuevo el pedido.';
+$_MODULE['<{payzen}prestashop>submit_d708eb84ddabc3a8e2a9be1b0b651401'] = 'No se puede procesar su pedido en este momento. Consulte su historial de pedidos antes de volver a intentarlo.';
 $_MODULE['<{payzen}prestashop>back_office_175a98d85602da7af8b62197b75704f1'] = 'Pago standard - Restricción de monto de grupo de cliente';
 $_MODULE['<{payzen}prestashop>back_office_d57aca7ebe91cb421fd25666cf11ebe0'] = 'Pago en cuotas - Restricción de monto de grupo de cliente';
 $_MODULE['<{payzen}prestashop>back_office_46e0a9984f6dc97ee9cdd752c3ca09e3'] = 'Pago en cuotas - Opciones de pago';

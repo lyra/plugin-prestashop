@@ -160,6 +160,7 @@ $_MODULE['<{payzen}prestashop>wallet_350affaf8c3c2b5eb52db35e06a01a50'] = 'O mei
 $_MODULE['<{payzen}prestashop>wallet_f6c0e0ff9a37c539facd44258445becf'] = 'Não é possível adicionar o meio de pagamento à sua conta.';
 $_MODULE['<{payzen}prestashop>wallet_7dba8c7370f2d6fd13d76910ba18a0de'] = 'O meio de pagamento armazenado foi excluído com sucesso.';
 $_MODULE['<{payzen}prestashop>submit_687ae6ebf50a06125319516eee9f5fdb'] = 'Seu pagamento não foi aceito. Favor fazer de novo seu pedido.';
+$_MODULE['<{payzen}prestashop>submit_d708eb84ddabc3a8e2a9be1b0b651401'] = 'Não é possível processar seu pedido no momento. Consulte seu histórico de pedidos antes de tentar novamente.';
 $_MODULE['<{payzen}prestashop>back_office_175a98d85602da7af8b62197b75704f1'] = 'Pagamento padrão - Restrição sobre o valor por grupo de clientes';
 $_MODULE['<{payzen}prestashop>back_office_d57aca7ebe91cb421fd25666cf11ebe0'] = 'Pagamento em x vezes - Restrição sobre o valor por grupo de clientes';
 $_MODULE['<{payzen}prestashop>back_office_46e0a9984f6dc97ee9cdd752c3ca09e3'] = 'Pagamento em x vezes - Opções de pagamento';

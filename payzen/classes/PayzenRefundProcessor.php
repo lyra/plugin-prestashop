@@ -117,7 +117,9 @@ class PayzenRefundProcessor implements RefundProcessor
         $this->payzen->savePayment($order, $response, $operationType === 'cancel');
 
         $isManualUpdateRefundStatus = isset($this->context->cookie->payzenManualUpdateToManagedRefundStatuses) && ($this->context->cookie->payzenManualUpdateToManagedRefundStatuses === 'True');
-        if (!$isManualUpdateRefundStatus && $refundAmount == $orderAmountInCents) {
+        // On "update" operation, response amount is the remaining transaction amount, not the refunded one.
+        // A partial update never fully refunds the order (a full refund of a non captured transaction is a cancel).
+        if (! $isManualUpdateRefundStatus && ($operationType !== 'update') && ($refundAmount == $orderAmountInCents)) {
             $order->setCurrentState((int) Configuration::get('PAYZEN_OS_REFUNDED'));
         }
     }

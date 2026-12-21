@@ -1,3 +1,10 @@
+1.25.2, 2026-12-21:
+- Bug fix: Fixed transaction details saving to avoid double payment confirmation email.
+- Bug fix: Fixed security vulnerability related to cart restoration.
+- Bug fix: Added controls for REST controller calls.
+- Bug fix: Do not set order status to refunded after a partial refund of an edited order.
+- Bug fix: Prevent duplicate order creation from concurrent IPN or browser returns.
+
 1.25.1, 2026-11-25:
 - Bug fix: Check customer email validity before sending it to payment gateway.
 - Bug fix: Reject empty signature keys during IPN/return hash validation.
