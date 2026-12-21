@@ -17,6 +17,8 @@ use Lyranetwork\Payzen\Sdk\Refund\WsException as PayzenWsException;
 
 class PayzenTools
 {
+    private static $cartLocks = array();
+
     private static $GATEWAY_CODE = 'PayZen';
     private static $GATEWAY_NAME = 'PayZen';
     private static $BACKOFFICE_NAME = 'PayZen';
@@ -33,7 +35,7 @@ class PayzenTools
 
     private static $CMS_IDENTIFIER = 'PrestaShop_1.5-9.x';
     private static $SUPPORT_EMAIL = 'https://payzen.io/fr-FR/support/';
-    private static $PLUGIN_VERSION = '1.25.1';
+    private static $PLUGIN_VERSION = '1.25.2';
     private static $GATEWAY_VERSION = 'V2';
 
     const ORDER_ID_REGEX = '#^[a-zA-Z0-9]{1,9}$#';
@@ -1001,7 +1003,7 @@ class PayzenTools
 
         // Check if the hash algorithm is supported.
         if (! in_array($data['kr-hash-algorithm'], $supported_sign_algos, true)) {
-            self::getLogger()->logError('Hash algorithm is not supported: ' . Tools::getValue('kr-hash-algorithm'));
+            self::getLogger()->logError('Hash algorithm is not supported.');
 
             return false;
         }
@@ -1014,6 +1016,31 @@ class PayzenTools
 
         // Return true if calculated hash and sent hash are the same.
         return hash_equals($hash, $sent_hash);
+    }
+
+    public static function getCsrfToken($create = false)
+    {
+        $cookie = Context::getContext()->cookie;
+
+        if (! isset($cookie->payzen_csrf_token) || ! $cookie->payzen_csrf_token) {
+            if (! $create) {
+                return '';
+            }
+
+            $cookie->payzen_csrf_token = Tools::passwdGen(32);
+            if (! headers_sent()) {
+                $cookie->write();
+            }
+        }
+
+        return (string) $cookie->payzen_csrf_token;
+    }
+
+    public static function checkCsrfToken($token)
+    {
+        $expected = self::getCsrfToken();
+
+        return $expected && is_string($token) && hash_equals($expected, $token);
     }
 
     public static function rebuildContext($cart)
@@ -1103,10 +1130,87 @@ class PayzenTools
 
     public static function getOrderByCartId($cart_id)
     {
+        if (isset(self::$cartLocks[(int) $cart_id])) {
+            $orders = Db::getInstance(true)->executeS(
+                'SELECT `id_order` FROM `' . _DB_PREFIX_ . 'orders` WHERE `id_cart` = ' . (int) $cart_id .
+                ' ORDER BY `id_order` ASC LIMIT 1',
+                true,
+                false
+            );
+
+            if ($orders === false) {
+                self::getLogger()->logError("Unable to retrieve order for locked cart #$cart_id.");
+
+                throw new Exception("Unable to retrieve order for cart #$cart_id.");
+            }
+
+            return empty($orders) ? false : (int) $orders[0]['id_order'];
+        }
+
         if (method_exists(Order::class, 'getIdByCartId')) {
             return Order::getIdByCartId($cart_id);
         } else {
             return Order::getOrderByCartId($cart_id);
+        }
+    }
+
+    public static function acquireCartLock($cart_id, $timeout = 30)
+    {
+        $cart_id = (int) $cart_id;
+        if ($cart_id <= 0) {
+            self::getLogger()->logError("Cannot lock invalid cart #$cart_id.");
+
+            throw new Exception("Cannot lock invalid cart #$cart_id.");
+        }
+
+        $db = Db::getInstance(true);
+        if (isset(self::$cartLocks[$cart_id])) {
+            $lock_name = self::$cartLocks[$cart_id]['name'];
+            $acquired = $db->getValue(
+                "SELECT IS_USED_LOCK('" . pSQL($lock_name) . "') = CONNECTION_ID()",
+                false
+            );
+        } else {
+            $lock_name = 'payzen_cart_' . md5(_DB_NAME_ . ':' . _DB_PREFIX_ . ':' . $cart_id);
+            $acquired = $db->getValue(
+                "SELECT GET_LOCK('" . pSQL($lock_name) . "', " . (int) $timeout . ')',
+                false
+            );
+        }
+
+        if ((string) $acquired !== '1') {
+            self::getLogger()->logError("Unable to acquire or retain order processing lock for cart #$cart_id.");
+
+            throw new Exception("Unable to lock cart #$cart_id for order processing.");
+        }
+
+        if (! isset(self::$cartLocks[$cart_id])) {
+            if (empty(self::$cartLocks)) {
+                // Payment handlers terminate with redirects or die(), which do not execute finally blocks.
+                register_shutdown_function(array('PayzenTools', 'releaseCartLocks'));
+            }
+
+            self::$cartLocks[$cart_id] = array('name' => $lock_name, 'db' => $db);
+        }
+    }
+
+    public static function releaseCartLocks()
+    {
+        foreach (self::$cartLocks as $cart_id => $lock) {
+            unset(self::$cartLocks[$cart_id]);
+
+            try {
+                $released = $lock['db']->getValue(
+                    "SELECT RELEASE_LOCK('" . pSQL($lock['name']) . "')",
+                    false
+                );
+
+                if ((string) $released !== '1') {
+                    self::getLogger()->logError("Unable to release order processing lock for cart #$cart_id.");
+                }
+            } catch (Exception $e) {
+                self::getLogger()->logError("Error releasing order processing lock for cart #$cart_id: {$e->getMessage()}");
+            }
         }
     }
 

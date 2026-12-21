@@ -88,7 +88,7 @@ var payzenRestoreCart = function() {
         url: decodeURIComponent(payzen.restUrl),
         async: false,
         cache: false,
-        data: "restoreCart=" + PAYZEN_LAST_CART,
+        data: "restoreCart=" + encodeURIComponent(PAYZEN_LAST_CART) + "&csrfToken=" + encodeURIComponent(payzen.csrfToken),
         success: function() {
             PAYZEN_LAST_CART = false;
         }
@@ -101,7 +101,7 @@ var payzenEmptyCart = function() {
         url: decodeURIComponent(payzen.restUrl),
         async: false,
         cache: false,
-        data: "emptyCart=1",
+        data: "emptyCart=1&csrfToken=" + encodeURIComponent(payzen.csrfToken),
         success: function(json) {
             var response = JSON.parse(json);
             PAYZEN_LAST_CART = false;
@@ -114,7 +114,7 @@ var payzenEmptyCart = function() {
 };
 
 var payzenRefreshToken = async function(emptyCart) {
-    var refreshData = 'refreshToken=1';
+    var refreshData = 'refreshToken=1&csrfToken=' + encodeURIComponent(payzen.csrfToken);
 
     if ($('#payzen_payment_by_identifier').length > 0) {
         refreshData += '&refreshIdentifierToken=1';
@@ -250,7 +250,7 @@ var payzenInitRestEvents = function() {
             return;
         }
 
-        var deleteIdentifier = "deleteIdentifier=" + callback.token;
+        var deleteIdentifier = "deleteIdentifier=" + encodeURIComponent(callback.token) + "&csrfToken=" + encodeURIComponent(payzen.csrfToken);
         $.ajax({
             type: 'POST',
             url: decodeURIComponent(payzen.restUrl),

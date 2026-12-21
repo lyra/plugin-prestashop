@@ -161,6 +161,7 @@ $_MODULE['<{payzen}prestashop>wallet_350affaf8c3c2b5eb52db35e06a01a50'] = 'Payme
 $_MODULE['<{payzen}prestashop>wallet_f6c0e0ff9a37c539facd44258445becf'] = 'Unable to add payment means to your account.';
 $_MODULE['<{payzen}prestashop>wallet_7dba8c7370f2d6fd13d76910ba18a0de'] = 'The stored means of payment was successfully deleted.';
 $_MODULE['<{payzen}prestashop>submit_687ae6ebf50a06125319516eee9f5fdb'] = 'Your payment was not accepted. Please, try to re-order.';
+$_MODULE['<{payzen}prestashop>submit_d708eb84ddabc3a8e2a9be1b0b651401'] = 'Unable to process your order right now. Please check your order history before trying again.';
 $_MODULE['<{payzen}prestashop>back_office_175a98d85602da7af8b62197b75704f1'] = 'Standard payment - Customer group amount restriction';
 $_MODULE['<{payzen}prestashop>back_office_d57aca7ebe91cb421fd25666cf11ebe0'] = 'Payment in installments - Customer group amount restriction';
 $_MODULE['<{payzen}prestashop>back_office_46e0a9984f6dc97ee9cdd752c3ca09e3'] = 'Payment in installments - Payment options';

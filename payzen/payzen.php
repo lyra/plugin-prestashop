@@ -26,6 +26,10 @@ class Payzen extends PaymentModule
 
     private $logger;
 
+    // Data of the order being created, used to save payments during PaymentModule::validateOrder().
+    // Static because hooks are not called on the module instance that calls saveOrder() (e.g. IPN processor).
+    private static $newOrderPaymentData = null;
+
     /**
      * Constructor.
      */
@@ -33,7 +37,7 @@ class Payzen extends PaymentModule
     {
         $this->name = 'payzen';
         $this->tab = 'payments_gateways';
-        $this->version = '1.25.1';
+        $this->version = '1.25.2';
         $this->author = 'Lyra Network';
         $this->controllers = array('redirect', 'submit', 'rest', 'validation');
 
@@ -149,15 +153,6 @@ class Payzen extends PaymentModule
             $this->_errors[] = $this->l('One or more hooks necessary for the module could not be saved.');
 
             $installError = true;
-        }
-
-        if (version_compare(_PS_VERSION_, '1.7', '>')) {
-            if (! $this->registerHook('actionEmailSendBefore')) {
-                $this->logger->logWarning('Hook « actionEmailSendBefore » could not be saved.');
-                $this->_errors[] = $this->l('One or more hooks necessary for the module could not be saved.');
-
-                $installError = true;
-            }
         }
 
         $admin_config_params = PayzenTools::getAdminParameters();
@@ -1068,7 +1063,11 @@ class Payzen extends PaymentModule
 
                 if (version_compare(_PS_VERSION_, '1.6', '>=')) {
                     $page = Configuration::get('PS_ORDER_PROCESS_TYPE') ? 'order-opc' : 'order';
-                    Media::addJsDef(array('payzen' => array('restUrl' => $return_url, 'pageType' => $page)));
+                    Media::addJsDef(array('payzen' => array(
+                        'restUrl' => $return_url,
+                        'pageType' => $page,
+                        'csrfToken' => PayzenTools::getCsrfToken(true)
+                    )));
                 }
 
                 $this->addJS('rest.js');
@@ -1625,37 +1624,6 @@ class Payzen extends PaymentModule
         return $this->displayRefundOnlineCheckbox(true);
     }
 
-    public function hookActionEmailSendBefore(array $params)
-    {
-        if ((isset($params['templateVars']) && ! is_array($params['templateVars']))
-            || ! array_key_exists('{id_order}', $params['templateVars'])
-            || ! $params['templateVars']['{id_order}']) {
-            return true;
-        }
-
-        $order = new Order((int) $params['templateVars']['{id_order}']);
-        if (! $this->active || ($order->module != $this->name)) {
-            return true;
-        }
-
-        if (! isset($this->context->cookie->payzenActionEmailSend)
-            && isset($this->context->cookie->payzenNewOrder)
-            && $params['template'] === 'payment') {
-            $this->logger->logInfo("Stop Order #{$order->id} payment email from being sent.");
-
-            $this->context->cookie->payzenActionEmailSend = true;
-            unset($this->context->cookie->payzenNewOrder);
-
-            return false;
-        }
-
-        if ($params['template'] === 'payment') {
-            unset($this->context->cookie->payzenActionEmailSend);
-
-            return true;
-        }
-    }
-
     private function displayRefundOnlineCheckbox($isBackwardCompatibility = false)
     {
         $template = _PS_MODULE_DIR_ . 'payzen/views/templates/admin/';
@@ -1767,6 +1735,22 @@ class Payzen extends PaymentModule
             unset($this->context->cookie->payzenManualUpdateToManagedRefundStatuses);
             $order->total_paid_real = 0;
             $order->update();
+        }
+
+        // Order being created by saveOrder(): save payments after invoice creation and before PrestaShop sends emails.
+        $data = self::$newOrderPaymentData;
+        if (is_array($data) && ! $data['processed']
+            && ((int) $order->id === (int) PayzenTools::getOrderByCartId($data['id_cart']))) {
+            self::$newOrderPaymentData['processed'] = true;
+
+            try {
+                $this->savePayment($order, $data['response']);
+                self::$newOrderPaymentData['total_paid_real'] = $order->total_paid_real;
+            } catch (Exception $e) {
+                // Payments will be saved after PaymentModule::validateOrder() call.
+                self::$newOrderPaymentData['processed'] = false;
+                $this->logger->logError("Error while saving payment information for cart #{$order->id_cart}: {$e->getMessage()}");
+            }
         }
 
         return true;
@@ -1950,6 +1934,14 @@ class Payzen extends PaymentModule
      */
     public function saveOrder($cart, $state, $response)
     {
+        PayzenTools::acquireCartLock($cart->id);
+        $order_id = PayzenTools::getOrderByCartId($cart->id);
+        if ($order_id) {
+            $this->logger->logInfo("Order #$order_id already registered for cart #{$cart->id}. Skip order creation.");
+
+            return new Order((int) $order_id);
+        }
+
         $this->logger->logInfo("Create order for cart #{$cart->id}.");
 
         // Retrieve customer from cart.
@@ -2003,21 +1995,35 @@ class Payzen extends PaymentModule
 
         $this->logger->logInfo("Call PaymentModule::validateOrder() PrestaShop function to create order for cart #{$cart->id}.");
 
-        // To block first payment mail send only for Payzen new orders.
-        $this->context->cookie->payzenNewOrder = true;
-
-        // Call payment module validateOrder.
-        $this->validateOrder(
-            $cart->id,
-            $state,
-            $paid_total,
-            $title, // Title defined in admin panel.
-            null, // $message.
-            array(), // $extraVars.
-            $currency_id, // $currency_special.
-            true, // $dont_touch_amount.
-            $customer->secure_key
+        // Payments are saved in hookActionOrderStatusPostUpdate, after invoice creation and before emails are sent,
+        // so that invoices attached to emails contain all payments (e.g. installments of a multiple payment).
+        self::$newOrderPaymentData = array(
+            'id_cart' => (int) $cart->id,
+            'response' => $response,
+            'processed' => false,
+            'total_paid_real' => null
         );
+
+        try {
+            // Call payment module validateOrder.
+            $this->validateOrder(
+                $cart->id,
+                $state,
+                $paid_total,
+                $title, // Title defined in admin panel.
+                null, // $message.
+                array(), // $extraVars.
+                $currency_id, // $currency_special.
+                true, // $dont_touch_amount.
+                $customer->secure_key
+            );
+        } catch (Exception $e) {
+            self::$newOrderPaymentData = null;
+            throw $e;
+        }
+
+        $payment_data = self::$newOrderPaymentData;
+        self::$newOrderPaymentData = null;
 
         $this->logger->logInfo("PaymentModule::validateOrder() PrestaShop function called successfully for cart #{$cart->id}.");
 
@@ -2027,26 +2033,16 @@ class Payzen extends PaymentModule
 
         $this->createMessage($order, $response);
         $this->savePayment($order, $response);
-        $this->saveIdentifier($customer, $response);
 
-        if (version_compare(_PS_VERSION_, '1.7', '>')) {
-            // Send email upon the update of the payment.
-            $order_history = new OrderHistory();
-            $order_history->id_order = (int) $order->id;
-            $order_history->id_order_state = $order->getCurrentState();
-            if (! $order_history->addWithemail(true)) {
-                $this->logger->logInfo("Failed to send email when updating payments for cart #{$cart->id}.");
-            }
-
-            // Delete double entry from history.
-            $result = Db::getInstance()->execute(
-                'DELETE FROM `' . _DB_PREFIX_ . 'order_history` WHERE `id_order` = ' . (int) $order->id . ' AND `id_order_state` = '
-                    . (int) $order->getCurrentState() . ' ORDER BY `date_add` DESC LIMIT 1');
-
-            if (! $result) {
-                $this->logger->logWarning("An error occurred when deleting history for order #{$order->id}.");
-            }
+        // A later order state change in validateOrder() (e.g. out of stock state) may update the order from an outdated
+        // instance, overwriting total_paid_real computed when saving payments in hookActionOrderStatusPostUpdate.
+        if (is_array($payment_data) && $payment_data['processed'] && ($payment_data['total_paid_real'] !== null)
+            && (Tools::ps_round($order->total_paid_real, 2) != Tools::ps_round($payment_data['total_paid_real'], 2))) {
+            $order->total_paid_real = $payment_data['total_paid_real'];
+            $order->update();
         }
+
+        $this->saveIdentifier($customer, $response);
 
         return $order;
     }
@@ -2508,7 +2504,7 @@ class Payzen extends PaymentModule
             Configuration::updateValue('PAYZEN_CUSTOMERS_CONFIG', serialize($customers_config));
 
             $this->logger->logInfo(
-                "Identifier for customer #{$customer->id} and masked PAN #{$masked} successfully saved."
+                "Identifier for customer #{$customer->id} successfully saved."
             );
         }
     }

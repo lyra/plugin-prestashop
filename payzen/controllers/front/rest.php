@@ -74,38 +74,83 @@ class PayzenRestModuleFrontController extends ModuleFrontController
      */
     public function postProcess()
     {
+        $is_cart_action = Tools::getValue('refreshToken') || Tools::getValue('emptyCart') || Tools::getValue('restoreCart');
+        if ($is_cart_action && ! $this->isEmbeddedMode()) {
+            $ip = Tools::getRemoteAddr();
+            $this->logger->logWarning("{$ip} tries to access cart actions of module/payzen/rest page while embedded mode is disabled.");
+
+            die($this->jsonEncode(array('status' => 'error')));
+        }
+
+        if ($is_cart_action && ! $this->isPostRequest()) {
+            $ip = Tools::getRemoteAddr();
+            $this->logger->logWarning("{$ip} tries to access cart actions of module/payzen/rest page with a non POST request.");
+
+            die($this->jsonEncode(array('status' => 'error')));
+        }
+
+        if ($is_cart_action && ! PayzenTools::checkCsrfToken(Tools::getValue('csrfToken'))) {
+            $ip = Tools::getRemoteAddr();
+            $this->logger->logWarning("{$ip} tries to access cart actions of module/payzen/rest page with an invalid token.");
+
+            die($this->jsonEncode(array('status' => 'error')));
+        }
+
         if (Tools::getValue('refreshToken')) {
             if (! $this->context->cookie->id_cart) {
                 die($this->jsonEncode('{}'));
             }
 
             if (Tools::getValue('emptyCart')) {
-                $this->context->cookie->id_cart = null;
+                $this->emptyCart();
             }
 
             $this->getToken();
 
             return;
         } elseif (Tools::getValue('deleteIdentifier')) {
+            if (! Validate::isLoadedObject($this->context->customer) || ! $this->context->customer->isLogged()) {
+                die($this->jsonEncode(array('status' => 'error')));
+            }
+
+            if (! $this->isPostRequest() || ! PayzenTools::checkCsrfToken(Tools::getValue('csrfToken'))) {
+                $ip = Tools::getRemoteAddr();
+                $this->logger->logWarning("{$ip} tries to delete a payment identifier with a non POST request or an invalid token.");
+
+                die($this->jsonEncode(array('status' => 'error')));
+            }
+
             $this->logger->logInfo("Payment identifier deleted from customer wallet for user {$this->context->customer->email}. Let's delete it from the database.");
             $this->deleteIdentifier(Tools::getValue('deleteIdentifier'));
 
             Tools::redirect(Context::getContext()->link->getModuleLink('payzen', 'wallet', array(), true));
         } elseif (Tools::getValue('emptyCart')) {
             $json = array('lastCart' => $this->context->cookie->id_cart);
-            $this->context->cookie->id_cart = null;
+            $this->emptyCart();
 
             die($this->jsonEncode($json));
         } elseif (Tools::getValue('restoreCart')) {
-             $this->context->cookie->id_cart = Tools::getValue('restoreCart');
+            $cart_id = $this->getValidCartId(Tools::getValue('restoreCart'));
 
-             die($this->jsonEncode('{}'));
-         }
+            if (! $cart_id || ! $this->canRestoreCart($cart_id)) {
+                $ip = Tools::getRemoteAddr();
+                $requested_value = Tools::getValue('restoreCart');
+                $requested_value = is_scalar($requested_value) ? Tools::substr(preg_replace('/[^0-9A-Za-z_-]/', '', (string) $requested_value), 0, 32) : gettype($requested_value);
+                $this->logger->logWarning("{$ip} tries to restore a cart without being allowed to. Requested value: {$requested_value}");
+
+                die($this->jsonEncode(array('status' => 'error')));
+            }
+
+            $this->context->cookie->id_cart = $cart_id;
+            unset($this->context->cookie->payzen_emptied_cart);
+
+            die($this->jsonEncode('{}'));
+        }
 
         $this->logger->logInfo("User return to shop process starts.");
 
         if (! $this->checkRestReturnValidity()) {
-            $this->logger->logError('Invalid return request received, redirect to home page. Content: ' . print_r($_POST, true));
+            $this->logger->logError('Invalid return request received, redirect to home page.');
             Tools::redirect('index.php');
         }
 
@@ -118,14 +163,14 @@ class PayzenRestModuleFrontController extends ModuleFrontController
         // Check the authenticity of the request.
         if (! PayzenTools::checkHash($data, $sha_key)) {
             $ip = Tools::getRemoteAddr();
-            $this->logger->logError("{$ip} tries to access module/payzen/rest page without valid signature with parameters: " . print_r($data, true));
+            $this->logger->logError("{$ip} tries to access module/payzen/rest page without valid signature.");
 
             Tools::redirect('index.php');
         }
 
         $answer = json_decode($data['kr-answer'], true);
         if (! is_array($answer)) {
-            $this->logger->logError('Invalid return request received, redirect to home page. Content of kr-answer: ' . $data['kr-answer']);
+            $this->logger->logError('Invalid return request received, redirect to home page.');
             Tools::redirect('index.php');
         }
 
@@ -138,8 +183,21 @@ class PayzenRestModuleFrontController extends ModuleFrontController
         $cart_id = (int) $response->get('order_id');
         $cart = new Cart($cart_id);
 
-        // Get order ID by cart ID.
-        $order_id = PayzenTools::getOrderByCartId($cart_id);
+        if (! $response->getExtInfo('from_account')) {
+            try {
+                PayzenTools::acquireCartLock($cart_id);
+                $order_id = PayzenTools::getOrderByCartId($cart_id);
+            } catch (Exception $e) {
+                $this->logger->logError("Payment return processing stopped for cart #$cart_id: {$e->getMessage()}");
+
+                $this->context->cookie->payzenPayErrors = $this->module->l('Unable to process your order right now. Please check your order history before trying again.', 'submit');
+                Tools::redirect('index.php?controller=order');
+
+                return;
+            }
+        } else {
+            $order_id = PayzenTools::getOrderByCartId($cart_id);
+        }
 
         if (! $order_id) {
             if ($response->getExtInfo('from_account')) {
@@ -235,6 +293,80 @@ class PayzenRestModuleFrontController extends ModuleFrontController
         }
 
         Tools::redirect($link);
+    }
+
+    private function isPostRequest()
+    {
+        return isset($_SERVER['REQUEST_METHOD']) && (Tools::strtoupper($_SERVER['REQUEST_METHOD']) === 'POST');
+    }
+
+    private function isEmbeddedMode()
+    {
+        $standard = new PayzenStandardPayment();
+
+        return $standard->isEmbedded();
+    }
+
+    private function emptyCart()
+    {
+        // Remember which cart has been emptied by this session to allow only its restoration.
+        if ($this->context->cookie->id_cart) {
+            $this->context->cookie->payzen_emptied_cart = (int) $this->context->cookie->id_cart;
+        }
+
+        $this->context->cookie->id_cart = null;
+    }
+
+    private function getValidCartId($value)
+    {
+        if (! is_string($value) && ! is_int($value)) {
+            return false;
+        }
+
+        $value = (string) $value;
+        if (! preg_match('/^[1-9][0-9]{0,9}$/', $value) || ! Validate::isUnsignedId($value)) {
+            return false;
+        }
+
+        return (int) $value;
+    }
+
+    private function canRestoreCart($cart_id)
+    {
+        $cookie = $this->context->cookie;
+
+        // Only the cart previously emptied by the current session can be restored.
+        if (! isset($cookie->payzen_emptied_cart) || ((int) $cookie->payzen_emptied_cart !== $cart_id)) {
+            return false;
+        }
+
+        $cart = new Cart($cart_id);
+        if (! Validate::isLoadedObject($cart)) {
+            return false;
+        }
+
+        if (isset($this->context->shop->id) && ((int) $cart->id_shop !== (int) $this->context->shop->id)) {
+            return false;
+        }
+
+        if ($cart->orderExists()) {
+            return false;
+        }
+
+        if ((int) $cart->id_customer) {
+            if ((int) $cookie->id_customer !== (int) $cart->id_customer) {
+                return false;
+            }
+
+            $customer = $this->context->customer;
+            if ($cart->secure_key && (! Validate::isLoadedObject($customer) || ($cart->secure_key !== $customer->secure_key))) {
+                return false;
+            }
+        } elseif (! (int) $cart->id_guest || ((int) $cookie->id_guest !== (int) $cart->id_guest)) {
+            return false;
+        }
+
+        return true;
     }
 
     private function checkRestReturnValidity()

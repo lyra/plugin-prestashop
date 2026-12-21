@@ -385,7 +385,13 @@ class PayzenStandardPayment extends AbstractPayzenPayment
         }
 
         $data = json_encode($params);
-        PayzenTools::getLogger()->logInfo("Creating form token for cart #{$cart_id} with parameters: {$data}");
+
+        $log_params = $params;
+        if (isset($log_params['paymentMethodToken'])) {
+            $log_params['paymentMethodToken'] = '********';
+        }
+
+        PayzenTools::getLogger()->logInfo("Creating form token for cart #{$cart_id} with parameters: " . json_encode($log_params));
 
         try {
             $client = new PayzenRest(PayzenTools::getConfigOrDefault('PAYZEN_REST_SERVER_URL'), $site_id, $key);

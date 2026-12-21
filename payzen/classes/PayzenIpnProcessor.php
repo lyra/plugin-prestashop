@@ -35,7 +35,7 @@ class PayzenIpnProcessor
         } elseif (PayzenTools::checkFormIpnValidity()) {
             $response = $this->getRedirectPaymentResponse();
         } else {
-            $this->logger->logError('Invalid IPN request received. Content: ' . print_r($_POST, true));
+            $this->logger->logError('Invalid IPN request received.');
 
             die('<span style="display:none">KO-Invalid IPN request received.' . "\n" . '</span>');
         }
@@ -45,7 +45,13 @@ class PayzenIpnProcessor
         // Shopping cart object.
         $cart = new Cart($cart_id);
 
-        $order_id = PayzenTools::getOrderByCartId($cart_id);
+        try {
+            PayzenTools::acquireCartLock($cart_id);
+            $order_id = PayzenTools::getOrderByCartId($cart_id);
+        } catch (Exception $e) {
+            $this->logger->logError("IPN order processing stopped for cart #$cart_id: {$e->getMessage()}");
+            die('<span style="display:none">KO-Order processing is unavailable. Please retry.</span>');
+        }
 
         if (! $order_id) {
             // Order has not been processed yet.
@@ -211,14 +217,14 @@ class PayzenIpnProcessor
 
         $answer = json_decode($data['kr-answer'], true);
         if (! is_array($answer)) {
-            $this->logger->logError('Invalid REST IPN request received. Content of kr-answer: ' . $data['kr-answer']);
+            $this->logger->logError('Invalid REST IPN request received.');
 
             die('<span style="display:none">KO-Invalid IPN request received.' . "\n" . '</span>');
         }
 
         // Ignore IPN response with "ABANDONED" status.
         if ($answer['orderStatus'] === 'ABANDONED') {
-            $cart_id = $answer['orderDetails']['orderId'];
+            $cart_id = (int) $answer['orderDetails']['orderId'];
             $this->logger->logWarning('Server call on cancelation' . ($cart_id ? ' for cart #' . $cart_id : '') . '. No order will be created.');
 
             die('<span style="display:none">KO-Payment abandoned.' . "\n" . '</span>');
@@ -242,7 +248,7 @@ class PayzenIpnProcessor
 
         if (! PayzenTools::checkHash($_POST, $sha_key)) {
             $ip = Tools::getRemoteAddr();
-            $this->logger->logError("{$ip} tries to access module/payzen/validation page without valid signature with data: " . print_r($_POST, true));
+            $this->logger->logError("{$ip} tries to access module/payzen/validation page without valid signature.");
 
             die('<span style="display:none">KO-An error occurred while computing the signature.' . "\n" . '</span>');
         }
@@ -270,7 +276,7 @@ class PayzenIpnProcessor
         // Check the authenticity of the request.
         if (! $response->isAuthentified()) {
             $ip = Tools::getRemoteAddr();
-            $this->logger->logError("{$ip} tries to access module/payzen/validation page without valid signature with data: " . print_r($_POST, true));
+            $this->logger->logError("{$ip} tries to access module/payzen/validation page without valid signature.");
             $this->logger->logError('Signature algorithm selected in module settings must be the same as one selected in gateway Back Office.');
 
             die($response->getOutputForGateway('auth_fail'));
